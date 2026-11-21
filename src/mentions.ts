@@ -1,11 +1,23 @@
 /**
  * Notion-style `@` mentions: dates, people, and pages.
  *
- * UI-agnostic core shared by the Mentions plugin (editor) and the Pi agent
- * panel (textarea). Keep the copies in obsidian-mentions/src and
+ * Shared by the Mentions plugin and the Pi agent panel's input. Keep the copies in obsidian-mentions/src and
  * obsidian-pi/src identical.
  */
-import { type App, prepareFuzzySearch, renderMatches, type SearchResult, setIcon, TFile, normalizePath } from "obsidian";
+import {
+	type App,
+	type Editor,
+	type EditorPosition,
+	EditorSuggest,
+	type EditorSuggestContext,
+	type EditorSuggestTriggerInfo,
+	normalizePath,
+	prepareFuzzySearch,
+	renderMatches,
+	type SearchResult,
+	setIcon,
+	type TFile,
+} from "obsidian";
 import { type DateMatch, moment, parseDateQuery } from "./dates";
 
 export type MentionGroup = "Date" | "People" | "Link to page";
@@ -216,6 +228,59 @@ export function describeDailyNote(app: App, linkpath: string): string | null {
 	const name = folder && linkpath.startsWith(`${folder}/`) ? linkpath.slice(folder.length + 1) : linkpath;
 	const date = moment(name, format, true);
 	return date.isValid() ? date.format("dddd, MMMM D, YYYY") : null;
+}
+
+export interface MentionSuggestOptions {
+	/** Only trigger in editors this accepts (default: all). */
+	accept?: (editor: Editor, file: TFile | null) => boolean;
+	/** Always insert `[[wikilinks]]`, regardless of the vault's link format. */
+	wikilink?: boolean;
+}
+
+/** The `@` menu as an Obsidian EditorSuggest. */
+export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
+	constructor(
+		app: App,
+		private opts: MentionSuggestOptions = {},
+	) {
+		super(app);
+		this.limit = 50;
+		// SAFETY: `suggestEl` is an undocumented PopoverSuggest field; optional-chained so a missing field is a no-op.
+		(this as unknown as { suggestEl?: HTMLElement }).suggestEl?.addClass("mention-suggest");
+		this.setInstructions([
+			{ command: "↑↓", purpose: "navigate" },
+			{ command: "↵", purpose: "insert" },
+			{ command: "esc", purpose: "dismiss" },
+		]);
+	}
+
+	onTrigger(cursor: EditorPosition, editor: Editor, file: TFile | null): EditorSuggestTriggerInfo | null {
+		if (this.opts.accept && !this.opts.accept(editor, file)) return null;
+		const hit = findMentionTrigger(editor.getLine(cursor.line).slice(0, cursor.ch));
+		if (!hit) return null;
+		return { start: { line: cursor.line, ch: hit.start }, end: cursor, query: hit.query };
+	}
+
+	getSuggestions(ctx: EditorSuggestContext): MentionItem[] {
+		return getMentionItems(this.app, ctx.query, ctx.file?.path ?? "");
+	}
+
+	renderSuggestion(item: MentionItem, el: HTMLElement): void {
+		// EditorSuggest creates `el` inside its container before calling us, so a
+		// header can be inserted as a sibling without becoming selectable.
+		if (item.groupStart && el.parentElement) el.parentElement.insertBefore(createMentionHeader(item.group), el);
+		renderMentionItem(this.app, item, el);
+	}
+
+	selectSuggestion(item: MentionItem, _evt: MouseEvent | KeyboardEvent): void {
+		const ctx = this.context;
+		if (!ctx) return;
+		let text = mentionText(this.app, item, ctx.file?.path ?? "", { wikilink: this.opts.wikilink });
+		const after = ctx.editor.getRange(ctx.end, { line: ctx.end.line, ch: ctx.end.ch + 1 });
+		if (!/\s/.test(after)) text += " ";
+		ctx.editor.replaceRange(text, ctx.start, ctx.end);
+		ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + text.length });
+	}
 }
 
 // --- helpers
