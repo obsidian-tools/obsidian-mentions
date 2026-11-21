@@ -1,0 +1,9 @@
+{
+  "id": "mentions",
+  "name": "Mentions",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Notion-style @ mentions for dates, people, and pages.",
+  "author": "just-be",
+  "isDesktopOnly": false
+}
