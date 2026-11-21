@@ -118,7 +118,8 @@ export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): Me
 
 	items.push(...people.slice(0, query ? 6 : 4));
 	items.push(...pages.slice(0, query ? 8 : 5));
-	if (query && !exactExists) items.push({ kind: "new", group: "Link to page", name: query });
+	// Offer to create a page, unless the query is a date ("next tue 3pm").
+	if (query && !exactExists && dates.length === 0) items.push({ kind: "new", group: "Link to page", name: query });
 
 	let last: MentionGroup | null = null;
 	for (const item of items) {
