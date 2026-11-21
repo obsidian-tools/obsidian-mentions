@@ -1,8 +1,7 @@
 /**
  * Notion-style `@` mentions: dates, people, and pages.
  *
- * Shared by the Mentions plugin and the Pi agent panel's input. Keep the copies in obsidian-mentions/src and
- * obsidian-pi/src identical.
+ * The menu works in any Obsidian editor, including the Pi agent panel's input.
  */
 import {
 	type App,
