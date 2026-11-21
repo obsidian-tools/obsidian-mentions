@@ -1,0 +1,293 @@
+/**
+ * Notion-style `@` mentions: dates, people, and pages.
+ *
+ * UI-agnostic core shared by the Mentions plugin (editor) and the Pi agent
+ * panel (textarea). Keep the copies in obsidian-mentions/src and
+ * obsidian-pi/src identical.
+ */
+import { type App, prepareFuzzySearch, renderMatches, type SearchResult, setIcon, TFile, normalizePath } from "obsidian";
+import { type DateMatch, moment, parseDateQuery } from "./dates";
+
+export type MentionGroup = "Date" | "People" | "Link to page";
+
+interface BaseItem {
+	group: MentionGroup;
+	/** True for the first item in its group; render a header above it. */
+	groupStart?: boolean;
+}
+export interface DateItem extends BaseItem {
+	kind: "date";
+	match: DateMatch;
+}
+export interface PersonItem extends BaseItem {
+	kind: "person";
+	file: TFile;
+	name: string;
+	/** Alias the query matched, if it matched an alias rather than the name. */
+	alias?: string;
+	matches: SearchResult["matches"] | null;
+	score: number;
+}
+export interface PageItem extends BaseItem {
+	kind: "page";
+	file: TFile;
+	matches: SearchResult["matches"] | null;
+	score: number;
+}
+export interface NewPageItem extends BaseItem {
+	kind: "new";
+	name: string;
+}
+export type MentionItem = DateItem | PersonItem | PageItem | NewPageItem;
+
+const MAX_QUERY = 40;
+const PAGE_EXTENSIONS = new Set(["md", "canvas", "base"]);
+const PAGE_ICONS: Record<string, string> = { md: "file-text", canvas: "layout-dashboard", base: "table" };
+
+/**
+ * Find an `@query` ending at the caret. `before` is the text from the start of
+ * the line (or input) up to the caret. Returns the offset of the `@`.
+ */
+export function findMentionTrigger(before: string): { start: number; query: string } | null {
+	const at = before.lastIndexOf("@");
+	if (at < 0) return null;
+	// Only at a word boundary, so emails (ada@example.com) don't open the menu.
+	const prev = at === 0 ? "" : before[at - 1];
+	if (prev && !/[\s(\[{"'>*_~-]/.test(prev)) return null;
+	const query = before.slice(at + 1);
+	if (query.length > MAX_QUERY) return null;
+	if (/^\s|\s{2}|[@\[\]|#^\n]/.test(query)) return null;
+	if (query.split(" ").length > 4) return null;
+	return { start: at, query };
+}
+
+/** Menu items for `query`, grouped Date → People → Link to page. */
+export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): MentionItem[] {
+	const query = rawQuery.trim();
+	const items: MentionItem[] = [];
+
+	const dates = query ? parseDateQuery(query) : [...parseDateQuery("today"), ...parseDateQuery("tomorrow")];
+	items.push(...dates.slice(0, 4).map((match): DateItem => ({ kind: "date", group: "Date", match })));
+
+	const recent = new Map(app.workspace.getLastOpenFiles().map((p, i) => [p, i]));
+	const people: PersonItem[] = [];
+	const pages: PageItem[] = [];
+	const fuzzy = query ? prepareFuzzySearch(query) : null;
+	let exactExists = false;
+
+	for (const file of app.vault.getFiles()) {
+		if (!PAGE_EXTENSIONS.has(file.extension) || file.path === sourcePath) continue;
+		const aliases = getAliases(app, file);
+		if (query && [file.basename, ...aliases].some((n) => n.toLowerCase() === query.toLowerCase())) exactExists = true;
+
+		let score = 0;
+		let matches: SearchResult["matches"] | null = null;
+		let alias: string | undefined;
+		if (fuzzy) {
+			const best = bestMatch(fuzzy, query, file.basename, aliases);
+			if (!best) continue;
+			({ score, matches, alias } = best);
+		}
+		if (isPerson(app, file)) people.push({ kind: "person", group: "People", file, name: file.basename, alias, matches, score });
+		else pages.push({ kind: "page", group: "Link to page", file, matches, score });
+	}
+
+	const linkCounts = inboundLinkCounts(app);
+	const rank = (a: PersonItem | PageItem, b: PersonItem | PageItem) => {
+		if (query && a.score !== b.score) return b.score - a.score;
+		const ra = recent.get(a.file.path) ?? Number.POSITIVE_INFINITY;
+		const rb = recent.get(b.file.path) ?? Number.POSITIVE_INFINITY;
+		if (ra !== rb) return ra - rb;
+		if (a.kind === "person") return (linkCounts.get(b.file.path) ?? 0) - (linkCounts.get(a.file.path) ?? 0);
+		return b.file.stat.mtime - a.file.stat.mtime;
+	};
+	people.sort(rank);
+	pages.sort(rank);
+
+	items.push(...people.slice(0, query ? 6 : 4));
+	items.push(...pages.slice(0, query ? 8 : 5));
+	if (query && !exactExists) items.push({ kind: "new", group: "Link to page", name: query });
+
+	let last: MentionGroup | null = null;
+	for (const item of items) {
+		item.groupStart = item.group !== last;
+		last = item.group;
+	}
+	return items;
+}
+
+/** A non-selectable section header ("Date", "People", …). */
+export function createMentionHeader(group: MentionGroup): HTMLElement {
+	const el = document.createElement("div");
+	el.className = "mention-group-header";
+	el.textContent = group;
+	return el;
+}
+
+/** Fill a suggestion row for `item`. */
+export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement): void {
+	el.addClass("mention-item");
+	const icon = el.createDiv({ cls: "mention-icon" });
+	const body = el.createDiv({ cls: "mention-body" });
+	const title = body.createDiv({ cls: "mention-title" });
+
+	switch (item.kind) {
+		case "date": {
+			setIcon(icon, "clock");
+			title.createSpan({ text: item.match.label });
+			if (!item.match.label.startsWith(item.match.date.format("MMMM D"))) {
+				title.createSpan({ cls: "mention-aside", text: `— ${item.match.date.format("MMMM D, YYYY")}` });
+			}
+			break;
+		}
+		case "person": {
+			icon.addClass("mention-avatar");
+			const avatar = avatarSrc(app, item.file);
+			if (avatar) icon.createEl("img", { attr: { src: avatar } });
+			else icon.setText(item.name.trim().charAt(0).toUpperCase());
+			if (item.alias) {
+				title.createSpan({ text: item.name });
+				renderMatches(title.createSpan({ cls: "mention-aside" }), item.alias, item.matches);
+			} else {
+				renderMatches(title.createSpan(), item.name, item.matches);
+			}
+			const role = frontmatter(app, item.file)?.title;
+			if (typeof role === "string" && role) title.createSpan({ cls: "mention-aside", text: role });
+			break;
+		}
+		case "page": {
+			setIcon(icon, PAGE_ICONS[item.file.extension] ?? "file-text");
+			renderMatches(title.createSpan(), item.file.basename, item.matches);
+			const folder = breadcrumb(item.file.parent?.path ?? "");
+			if (folder) body.createDiv({ cls: "mention-subtitle", text: folder });
+			break;
+		}
+		case "new": {
+			setIcon(icon, "plus");
+			title.createSpan({ text: "New page " });
+			title.createSpan({ cls: "mention-new-name", text: `“${item.name}”` });
+			break;
+		}
+	}
+}
+
+/**
+ * The text to insert for `item`. By default links follow the vault's link
+ * settings; `wikilink: true` always produces `[[...]]`.
+ */
+export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: { wikilink?: boolean } = {}): string {
+	const link = (file: TFile, alias?: string) =>
+		opts.wikilink
+			? `[[${app.metadataCache.fileToLinktext(file, sourcePath, true)}${alias ? `|${alias}` : ""}]]`
+			: app.fileManager.generateMarkdownLink(file, sourcePath, undefined, alias);
+	switch (item.kind) {
+		case "date": {
+			const { format, folder } = dailyNoteOptions(app);
+			const name = item.match.date.format(format);
+			const file = app.vault.getFileByPath(normalizePath(folder ? `${folder}/${name}.md` : `${name}.md`));
+			const text = file ? link(file) : `[[${name}]]`;
+			return item.match.time ? `${text} ${item.match.time}` : text;
+		}
+		case "person":
+			return link(item.file, item.alias);
+		case "page":
+			return link(item.file);
+		case "new":
+			return `[[${item.name}]]`;
+	}
+}
+
+/** Daily-notes core plugin settings (format and folder). */
+export function dailyNoteOptions(app: App): { format: string; folder: string } {
+	// SAFETY: `internalPlugins` is undocumented; every access is optional-chained with defaults below.
+	const internal = (app as unknown as {
+		internalPlugins?: { getPluginById(id: string): { instance?: { options?: { format?: string; folder?: string } } } | null };
+	}).internalPlugins;
+	const options = internal?.getPluginById("daily-notes")?.instance?.options;
+	return { format: options?.format || "YYYY-MM-DD", folder: (options?.folder ?? "").replace(/^\/+|\/+$/g, "") };
+}
+
+/**
+ * If `linkpath` names a daily note (per the daily-notes format), the date it
+ * stands for, e.g. "Tuesday, November 24, 2026".
+ */
+export function describeDailyNote(app: App, linkpath: string): string | null {
+	const { format, folder } = dailyNoteOptions(app);
+	const name = folder && linkpath.startsWith(`${folder}/`) ? linkpath.slice(folder.length + 1) : linkpath;
+	const date = moment(name, format, true);
+	return date.isValid() ? date.format("dddd, MMMM D, YYYY") : null;
+}
+
+// --- helpers
+
+function frontmatter(app: App, file: TFile): Record<string, unknown> | undefined {
+	return app.metadataCache.getFileCache(file)?.frontmatter;
+}
+
+function getAliases(app: App, file: TFile): string[] {
+	const raw = frontmatter(app, file)?.aliases;
+	if (Array.isArray(raw)) return raw.filter((a): a is string => typeof a === "string" && a.length > 0);
+	if (typeof raw === "string" && raw) return [raw];
+	return [];
+}
+
+function isPerson(app: App, file: TFile): boolean {
+	if (file.extension !== "md") return false;
+	if (file.path.startsWith("People/")) return true;
+	const tags = frontmatter(app, file)?.tags;
+	let list: unknown[] = [];
+	if (Array.isArray(tags)) list = tags;
+	else if (typeof tags === "string") list = tags.split(/[,\s]+/);
+	return list.some((t) => typeof t === "string" && t.replace(/^#/, "") === "person");
+}
+
+function avatarSrc(app: App, file: TFile): string | null {
+	const fm = frontmatter(app, file);
+	const raw = fm?.avatar ?? fm?.image ?? fm?.photo;
+	if (typeof raw !== "string" || !raw) return null;
+	if (/^https?:\/\//.test(raw)) return raw;
+	const linkpath = raw.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
+	const target = app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+	return target ? app.vault.getResourcePath(target) : null;
+}
+
+const linkCountCache = new WeakMap<App, { at: number; counts: Map<string, number> }>();
+function inboundLinkCounts(app: App): Map<string, number> {
+	const cached = linkCountCache.get(app);
+	if (cached && Date.now() - cached.at < 10_000) return cached.counts;
+	const counts = new Map<string, number>();
+	for (const targets of Object.values(app.metadataCache.resolvedLinks)) {
+		for (const [dest, n] of Object.entries(targets)) counts.set(dest, (counts.get(dest) ?? 0) + n);
+	}
+	linkCountCache.set(app, { at: Date.now(), counts });
+	return counts;
+}
+
+function bestMatch(
+	fuzzy: (text: string) => SearchResult | null,
+	query: string,
+	name: string,
+	aliases: string[],
+): { score: number; matches: SearchResult["matches"]; alias?: string } | null {
+	const q = query.toLowerCase();
+	let best: { score: number; matches: SearchResult["matches"]; alias?: string } | null = null;
+	const candidates: Array<[string, string | undefined]> = [[name, undefined], ...aliases.map((a): [string, string] => [a, a])];
+	for (const [text, alias] of candidates) {
+		const r = fuzzy(text);
+		if (!r) continue;
+		// Boost prefix / word-prefix matches so "ad" ranks "Adam" above "Brad".
+		const lower = text.toLowerCase();
+		let score = r.score;
+		if (lower.startsWith(q)) score += 10;
+		else if (lower.split(/\s+/).some((w) => w.startsWith(q))) score += 5;
+		// Ties go to the real name (it's first), not an alias.
+		if (!best || score > best.score) best = { score, matches: r.matches, alias };
+	}
+	return best;
+}
+
+function breadcrumb(path: string): string {
+	if (!path || path === "/") return "";
+	const parts = path.split("/");
+	return parts.length > 3 ? `${parts[0]} / … / ${parts[parts.length - 1]}` : parts.join(" / ");
+}
