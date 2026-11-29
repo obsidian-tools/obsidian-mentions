@@ -97,3 +97,96 @@
   font-weight: var(--font-semibold);
   background: none;
 }
+
+/* Suggest-menu initial avatars use the person's hue (see avatarHue). */
+.mention-avatar:not(:has(img)) {
+  background: hsl(var(--mention-hue, 220) 60% 55% / 0.18);
+  color: hsl(var(--mention-hue, 220) 45% 38%);
+  border-color: transparent;
+}
+.theme-dark .mention-avatar:not(:has(img)) {
+  color: hsl(var(--mention-hue, 220) 70% 75%);
+}
+
+/* --- Decorated links (Live Preview + reading view) */
+
+/* A person link: one inline-flex box, so the avatar is centered by layout.
+   The name sets the baseline, so the pill sits on the line like text. */
+.mention-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0 0.5em 0 0.15em;
+  line-height: 1.4;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--link-color);
+  white-space: nowrap;
+  /* Beat Obsidian's `.internal-link` underline in reading view. */
+  text-decoration: none !important;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.mention-pill:hover {
+  background: var(--background-modifier-active-hover);
+  color: var(--link-color-hover);
+}
+.mention-pill-name {
+  align-self: baseline;
+}
+
+/* inline-flex blocks inherited text decorations, so strikethrough is
+   re-applied: `is-struck` (inside ~~text~~) and `is-done` (completed task)
+   are set by the plugin; Live Preview task lines are matched here. */
+.mention-pill.is-struck .mention-pill-name {
+  text-decoration: line-through;
+}
+.mention-pill.is-done .mention-pill-name,
+.HyperMD-task-line[data-task]:not([data-task=" "]) .mention-pill-name {
+  text-decoration: var(--checklist-done-decoration, line-through);
+}
+.mention-pill.is-done,
+.HyperMD-task-line[data-task]:not([data-task=" "]) .mention-pill {
+  opacity: 0.6;
+}
+
+.mention-link-person-glyph {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1em;
+  height: 1.1em;
+  border-radius: 50%;
+  overflow: hidden;
+  background: hsl(var(--mention-hue, 220) 60% 55% / 0.25);
+  color: hsl(var(--mention-hue, 220) 45% 35%);
+}
+.theme-dark .mention-link-person-glyph {
+  color: hsl(var(--mention-hue, 220) 70% 78%);
+}
+.mention-link-person-glyph.has-image {
+  background: none;
+}
+.mention-link-person-glyph img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mention-link-person-glyph .mention-initial {
+  font-size: 0.6em;
+  font-weight: var(--font-semibold);
+  line-height: 1;
+}
+
+.mention-link-date-glyph {
+  display: inline-flex;
+  margin-right: 0.2em;
+  vertical-align: -0.12em;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.mention-link-date-glyph svg {
+  width: 0.95em;
+  height: 0.95em;
+}
