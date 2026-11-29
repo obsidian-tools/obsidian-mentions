@@ -154,9 +154,7 @@ export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement):
 		}
 		case "person": {
 			icon.addClass("mention-avatar");
-			const avatar = avatarSrc(app, item.file);
-			if (avatar) icon.createEl("img", { attr: { src: avatar } });
-			else icon.setText(item.name.trim().charAt(0).toUpperCase());
+			fillAvatar(icon, item.name, avatarSrc(app, item.file));
 			if (item.alias) {
 				title.createSpan({ text: item.name });
 				renderMatches(title.createSpan({ cls: "mention-aside" }), item.alias, item.matches);
@@ -285,7 +283,7 @@ export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
 
 // --- helpers
 
-function frontmatter(app: App, file: TFile): Record<string, unknown> | undefined {
+export function frontmatter(app: App, file: TFile): Record<string, unknown> | undefined {
 	return app.metadataCache.getFileCache(file)?.frontmatter;
 }
 
@@ -296,7 +294,8 @@ function getAliases(app: App, file: TFile): string[] {
 	return [];
 }
 
-function isPerson(app: App, file: TFile): boolean {
+/** A person note: under `People/`, or tagged `#person`. */
+export function isPerson(app: App, file: TFile): boolean {
 	if (file.extension !== "md") return false;
 	if (file.path.startsWith("People/")) return true;
 	const tags = frontmatter(app, file)?.tags;
@@ -306,7 +305,39 @@ function isPerson(app: App, file: TFile): boolean {
 	return list.some((t) => typeof t === "string" && t.replace(/^#/, "") === "person");
 }
 
-function avatarSrc(app: App, file: TFile): string | null {
+/**
+ * Fill `el` with `name`'s avatar: the image if there is one, else their
+ * initial on a per-person color (also the fallback if the image fails to load).
+ */
+export function fillAvatar(el: HTMLElement, name: string, src: string | null): void {
+	el.style.setProperty("--mention-hue", String(avatarHue(name)));
+	const initial = () => {
+		el.empty();
+		el.removeClass("has-image");
+		el.createSpan({ cls: "mention-initial", text: name.trim().charAt(0).toUpperCase() });
+	};
+	const image = (src: string) => {
+		el.empty();
+		el.addClass("has-image");
+		const img = el.createEl("img", { attr: { src, alt: "", referrerpolicy: "no-referrer" } });
+		img.addEventListener("error", initial, { once: true });
+	};
+	if (src) image(src);
+	else initial();
+}
+
+/** A stable hue (0–359) for `name`, so a person's initial avatar is always the same color. */
+export function avatarHue(name: string): number {
+	let h = 0;
+	for (const ch of name.trim().toLowerCase()) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 360;
+	return h;
+}
+
+/**
+ * The person's avatar image, from frontmatter `avatar`, `image` or `photo`: a
+ * URL, a `[[link]]`/`![[embed]]` to a vault image, or a vault path.
+ */
+export function avatarSrc(app: App, file: TFile): string | null {
 	const fm = frontmatter(app, file);
 	const raw = fm?.avatar ?? fm?.image ?? fm?.photo;
 	if (typeof raw !== "string" || !raw) return null;
