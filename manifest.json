@@ -5,5 +5,6 @@
   "minAppVersion": "1.5.0",
   "description": "Notion-style @ mentions for dates, people, and pages.",
   "author": "just-be",
+  "authorUrl": "https://github.com/just-be-dev",
   "isDesktopOnly": false
 }
