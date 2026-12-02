@@ -190,3 +190,15 @@
   width: 0.95em;
   height: 0.95em;
 }
+
+.mention-link-place-glyph {
+  display: inline-flex;
+  margin-right: 0.15em;
+  vertical-align: -0.12em;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.mention-link-place-glyph svg {
+  width: 0.95em;
+  height: 0.95em;
+}

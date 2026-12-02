@@ -3,7 +3,7 @@
   "name": "Mentions",
   "version": "0.1.0",
   "minAppVersion": "1.5.0",
-  "description": "Notion-style @ mentions for dates, people, and pages.",
+  "description": "Notion-style @ mentions for dates, people, places, and pages.",
   "author": "Justin Bennett",
   "authorUrl": "https://github.com/just-be-dev",
   "isDesktopOnly": false

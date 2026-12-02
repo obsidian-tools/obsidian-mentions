@@ -1,5 +1,5 @@
 /**
- * Notion-style `@` mentions: dates, people, and pages.
+ * Notion-style `@` mentions: dates, people, places, and pages.
  *
  * The menu works in any Obsidian editor, including the Pi agent panel's input.
  */
@@ -18,8 +18,9 @@ import {
 	type TFile,
 } from "obsidian";
 import { type DateMatch, moment, parseDateQuery } from "./dates";
+import { describePlace, inFolderOrTagged, isPlaceNote, parseLocation } from "./places";
 
-export type MentionGroup = "Date" | "People" | "Link to page";
+export type MentionGroup = "Date" | "People" | "Places" | "Link to page";
 
 interface BaseItem {
 	group: MentionGroup;
@@ -39,6 +40,15 @@ export interface PersonItem extends BaseItem {
 	matches: SearchResult["matches"] | null;
 	score: number;
 }
+export interface PlaceItem extends BaseItem {
+	kind: "place";
+	file: TFile;
+	name: string;
+	/** Alias the query matched, if it matched an alias rather than the name. */
+	alias?: string;
+	matches: SearchResult["matches"] | null;
+	score: number;
+}
 export interface PageItem extends BaseItem {
 	kind: "page";
 	file: TFile;
@@ -49,7 +59,8 @@ export interface NewPageItem extends BaseItem {
 	kind: "new";
 	name: string;
 }
-export type MentionItem = DateItem | PersonItem | PageItem | NewPageItem;
+export type MentionItem = DateItem | PersonItem | PlaceItem | PageItem | NewPageItem;
+type NoteItem = PersonItem | PlaceItem | PageItem;
 
 const MAX_QUERY = 40;
 const PAGE_EXTENSIONS = new Set(["md", "canvas", "base"]);
@@ -72,7 +83,7 @@ export function findMentionTrigger(before: string): { start: number; query: stri
 	return { start: at, query };
 }
 
-/** Menu items for `query`, grouped Date → People → Link to page. */
+/** Menu items for `query`, grouped Date → People → Places → Link to page. */
 export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): MentionItem[] {
 	const query = rawQuery.trim();
 	const items: MentionItem[] = [];
@@ -82,6 +93,7 @@ export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): Me
 
 	const recent = new Map(app.workspace.getLastOpenFiles().map((p, i) => [p, i]));
 	const people: PersonItem[] = [];
+	const places: PlaceItem[] = [];
 	const pages: PageItem[] = [];
 	const fuzzy = query ? prepareFuzzySearch(query) : null;
 	let exactExists = false;
@@ -100,22 +112,25 @@ export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): Me
 			({ score, matches, alias } = best);
 		}
 		if (isPerson(app, file)) people.push({ kind: "person", group: "People", file, name: file.basename, alias, matches, score });
+		else if (isPlace(app, file)) places.push({ kind: "place", group: "Places", file, name: file.basename, alias, matches, score });
 		else pages.push({ kind: "page", group: "Link to page", file, matches, score });
 	}
 
 	const linkCounts = inboundLinkCounts(app);
-	const rank = (a: PersonItem | PageItem, b: PersonItem | PageItem) => {
+	const rank = (a: NoteItem, b: NoteItem) => {
 		if (query && a.score !== b.score) return b.score - a.score;
 		const ra = recent.get(a.file.path) ?? Number.POSITIVE_INFINITY;
 		const rb = recent.get(b.file.path) ?? Number.POSITIVE_INFINITY;
 		if (ra !== rb) return ra - rb;
-		if (a.kind === "person") return (linkCounts.get(b.file.path) ?? 0) - (linkCounts.get(a.file.path) ?? 0);
+		if (a.kind !== "page") return (linkCounts.get(b.file.path) ?? 0) - (linkCounts.get(a.file.path) ?? 0);
 		return b.file.stat.mtime - a.file.stat.mtime;
 	};
 	people.sort(rank);
+	places.sort(rank);
 	pages.sort(rank);
 
 	items.push(...people.slice(0, query ? 6 : 4));
+	items.push(...places.slice(0, query ? 6 : 3));
 	items.push(...pages.slice(0, query ? 8 : 5));
 	// Offer to create a page, unless the query is a date ("next tue 3pm").
 	if (query && !exactExists && dates.length === 0) items.push({ kind: "new", group: "Link to page", name: query });
@@ -155,14 +170,16 @@ export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement):
 		case "person": {
 			icon.addClass("mention-avatar");
 			fillAvatar(icon, item.name, avatarSrc(app, item.file));
-			if (item.alias) {
-				title.createSpan({ text: item.name });
-				renderMatches(title.createSpan({ cls: "mention-aside" }), item.alias, item.matches);
-			} else {
-				renderMatches(title.createSpan(), item.name, item.matches);
-			}
+			renderName(title, item);
 			const role = frontmatter(app, item.file)?.title;
 			if (typeof role === "string" && role) title.createSpan({ cls: "mention-aside", text: role });
+			break;
+		}
+		case "place": {
+			setIcon(icon, "map-pin");
+			renderName(title, item);
+			const where = placeDescription(app, item.file);
+			if (where) body.createDiv({ cls: "mention-subtitle", text: where });
 			break;
 		}
 		case "page": {
@@ -199,6 +216,7 @@ export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: 
 			return item.match.time ? `${text} ${item.match.time}` : text;
 		}
 		case "person":
+		case "place":
 			return link(item.file, item.alias);
 		case "page":
 			return link(item.file);
@@ -296,13 +314,18 @@ function getAliases(app: App, file: TFile): string[] {
 
 /** A person note: under `People/`, or tagged `#person`. */
 export function isPerson(app: App, file: TFile): boolean {
-	if (file.extension !== "md") return false;
-	if (file.path.startsWith("People/")) return true;
-	const tags = frontmatter(app, file)?.tags;
-	let list: unknown[] = [];
-	if (Array.isArray(tags)) list = tags;
-	else if (typeof tags === "string") list = tags.split(/[,\s]+/);
-	return list.some((t) => typeof t === "string" && t.replace(/^#/, "") === "person");
+	return inFolderOrTagged(file.path, frontmatter(app, file)?.tags, "People", "person");
+}
+
+/** A place note: under `Places/`, or tagged `#place`. A note that is also a person counts as a person. */
+export function isPlace(app: App, file: TFile): boolean {
+	return isPlaceNote(file.path, frontmatter(app, file)?.tags) && !isPerson(app, file);
+}
+
+/** A place's address, else its `location` coordinates, for tooltips and the menu. */
+export function placeDescription(app: App, file: TFile): string | null {
+	const fm = frontmatter(app, file);
+	return describePlace(fm?.address, parseLocation(fm?.location));
 }
 
 /**
@@ -380,6 +403,16 @@ function bestMatch(
 		if (!best || score > best.score) best = { score, matches: r.matches, alias };
 	}
 	return best;
+}
+
+/** A person's or place's name, with the alias the query matched (if any) beside it. */
+function renderName(title: HTMLElement, item: PersonItem | PlaceItem): void {
+	if (item.alias) {
+		title.createSpan({ text: item.name });
+		renderMatches(title.createSpan({ cls: "mention-aside" }), item.alias, item.matches);
+	} else {
+		renderMatches(title.createSpan(), item.name, item.matches);
+	}
 }
 
 function breadcrumb(path: string): string {

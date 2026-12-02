@@ -1,15 +1,16 @@
 /**
  * Context-aware link presentation: a link to a person note renders as a pill
- * with their avatar, a link to a daily note gets a calendar icon, everything
- * else is left alone. Shared by the reading view (post processor) and Live
+ * with their avatar, a link to a daily note gets a calendar icon, a link to a
+ * place gets a map-pin icon, everything else is left alone. Shared by the reading view (post processor) and Live
  * Preview (CodeMirror decorations).
  */
 import { type App, getLinkpath, setIcon, type TFile } from "obsidian";
-import { avatarSrc, describeDailyNote, fillAvatar, frontmatter, isPerson } from "./mentions";
+import { avatarSrc, describeDailyNote, fillAvatar, frontmatter, isPerson, isPlace, placeDescription } from "./mentions";
 
 export type LinkContext =
 	| { kind: "person"; file: TFile; name: string; role: string | null; avatar: string | null }
-	| { kind: "date"; label: string };
+	| { kind: "date"; label: string }
+	| { kind: "place"; file: TFile; label: string };
 
 /** What `linktext` (e.g. `People/Ada Lovelace#Context`) points at, if it deserves special presentation. */
 export function classifyLink(app: App, linktext: string, sourcePath: string): LinkContext | null {
@@ -26,13 +27,21 @@ export function classifyLink(app: App, linktext: string, sourcePath: string): Li
 			avatar: avatarSrc(app, file),
 		};
 	}
+	if (file && isPlace(app, file)) return { kind: "place", file, label: placeDescription(app, file) ?? file.basename };
 	const label = describeDailyNote(app, file ? file.path.replace(/\.md$/, "") : linkpath);
 	return label ? { kind: "date", label } : null;
 }
 
 /** A stable key for `ctx`, so unchanged decorations aren't redrawn. */
 export function linkContextKey(ctx: LinkContext): string {
-	return ctx.kind === "person" ? `person:${ctx.file.path}:${ctx.avatar ?? ""}` : `date:${ctx.label}`;
+	switch (ctx.kind) {
+		case "person":
+			return `person:${ctx.file.path}:${ctx.avatar ?? ""}`;
+		case "place":
+			return `place:${ctx.file.path}:${ctx.label}`;
+		case "date":
+			return `date:${ctx.label}`;
+	}
 }
 
 /** A person's avatar: their image, or their initial on a per-person color. */
@@ -44,12 +53,12 @@ export function createAvatarGlyph(name: string, src: string | null): HTMLElement
 	return el;
 }
 
-/** The calendar icon in front of a daily-note link. */
-export function createDateGlyph(label: string): HTMLElement {
+/** The icon in front of a daily-note link (calendar) or a place link (map pin), with `label` as its tooltip. */
+export function createLinkGlyph(ctx: Extract<LinkContext, { kind: "date" | "place" }>): HTMLElement {
 	const el = document.createElement("span");
-	el.className = "mention-link-glyph mention-link-date-glyph";
-	el.setAttribute("aria-label", label);
-	setIcon(el, "calendar");
+	el.className = `mention-link-glyph mention-link-${ctx.kind}-glyph`;
+	el.setAttribute("aria-label", ctx.label);
+	setIcon(el, ctx.kind === "date" ? "calendar" : "map-pin");
 	return el;
 }
 
@@ -79,7 +88,7 @@ export function decorateRenderedLinks(app: App, root: HTMLElement, sourcePath: s
 			if (a.closest("li")?.matches(".task-list-item.is-checked")) a.addClass("is-done");
 		} else {
 			a.addClass("mention-link");
-			a.prepend(createDateGlyph(ctx.label));
+			a.prepend(createLinkGlyph(ctx));
 		}
 	}
 }

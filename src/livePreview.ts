@@ -1,7 +1,7 @@
 /**
  * Live Preview link decorations (see ./links):
  * - a person link's visible text is replaced by a pill (avatar + text);
- * - a daily-note link is prefixed with a calendar icon.
+ * - a daily-note link is prefixed with a calendar icon, a place link with a map pin.
  *
  * Only active in Live Preview, and only while the caret is outside the link:
  * once Obsidian reveals the raw `[[...]]` source, it's left untouched.
@@ -10,7 +10,7 @@ import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Prec, type Range, StateEffect } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import { type App, editorInfoField, editorLivePreviewField, type HoverParent, Keymap } from "obsidian";
-import { classifyLink, createDateGlyph, fillPersonPill, type LinkContext, linkContextKey } from "./links";
+import { classifyLink, createLinkGlyph, fillPersonPill, type LinkContext, linkContextKey } from "./links";
 
 /** Dispatch to rebuild decorations, e.g. after a note becomes (or stops being) a person. */
 export const refreshLinkDecorations = StateEffect.define<null>();
@@ -77,20 +77,20 @@ class PersonPillWidget extends WidgetType {
 	}
 }
 
-class DateGlyphWidget extends WidgetType {
+class LinkGlyphWidget extends WidgetType {
 	constructor(
-		private label: string,
+		private ctx: Extract<LinkContext, { kind: "date" | "place" }>,
 		private target: LinkTarget,
 	) {
 		super();
 	}
 
-	eq(other: DateGlyphWidget): boolean {
-		return other.label === this.label && other.target.linktext === this.target.linktext;
+	eq(other: LinkGlyphWidget): boolean {
+		return linkContextKey(other.ctx) === linkContextKey(this.ctx) && other.target.linktext === this.target.linktext;
 	}
 
 	toDOM(): HTMLElement {
-		const el = createDateGlyph(this.label);
+		const el = createLinkGlyph(this.ctx);
 		actAsLink(el, this.target);
 		return el;
 	}
@@ -157,7 +157,7 @@ function buildDecorations(app: App, view: EditorView): DecorationSet {
 					const text = state.sliceDoc(link.textFrom, link.textTo);
 					decorations.push(Decoration.replace({ widget: new PersonPillWidget(ctx, text, target, STRUCK_NODE.test(node)) }).range(link.textFrom, link.textTo));
 				} else {
-					decorations.push(Decoration.widget({ widget: new DateGlyphWidget(ctx.label, target), side: 1 }).range(link.textFrom));
+					decorations.push(Decoration.widget({ widget: new LinkGlyphWidget(ctx, target), side: 1 }).range(link.textFrom));
 				}
 			}
 			pos = line.to + 1;
