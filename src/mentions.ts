@@ -18,6 +18,7 @@ import {
 	type TFile,
 } from "obsidian";
 import { type DateMatch, moment, parseDateQuery } from "./dates";
+import { matchesHereQuery } from "./geo";
 import { describePlace, inFolderOrTagged, isPlaceNote, parseLocation } from "./places";
 
 export type MentionGroup = "Date" | "People" | "Places" | "Link to page";
@@ -59,7 +60,11 @@ export interface NewPageItem extends BaseItem {
 	kind: "new";
 	name: string;
 }
-export type MentionItem = DateItem | PersonItem | PlaceItem | PageItem | NewPageItem;
+/** "Current location": resolved to a place note when picked. */
+export interface HereItem extends BaseItem {
+	kind: "here";
+}
+export type MentionItem = DateItem | PersonItem | PlaceItem | HereItem | PageItem | NewPageItem;
 type NoteItem = PersonItem | PlaceItem | PageItem;
 
 const MAX_QUERY = 40;
@@ -84,7 +89,7 @@ export function findMentionTrigger(before: string): { start: number; query: stri
 }
 
 /** Menu items for `query`, grouped Date → People → Places → Link to page. */
-export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): MentionItem[] {
+export function getMentionItems(app: App, rawQuery: string, sourcePath = "", opts: { here?: boolean } = {}): MentionItem[] {
 	const query = rawQuery.trim();
 	const items: MentionItem[] = [];
 
@@ -130,6 +135,7 @@ export function getMentionItems(app: App, rawQuery: string, sourcePath = ""): Me
 	pages.sort(rank);
 
 	items.push(...people.slice(0, query ? 6 : 4));
+	if (opts.here && matchesHereQuery(query)) items.push({ kind: "here", group: "Places" });
 	items.push(...places.slice(0, query ? 6 : 3));
 	items.push(...pages.slice(0, query ? 8 : 5));
 	// Offer to create a page, unless the query is a date ("next tue 3pm").
@@ -182,6 +188,12 @@ export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement):
 			if (where) body.createDiv({ cls: "mention-subtitle", text: where });
 			break;
 		}
+		case "here": {
+			setIcon(icon, "locate");
+			title.createSpan({ text: "Current location" });
+			body.createDiv({ cls: "mention-subtitle", text: "Link the place you're at, or create it" });
+			break;
+		}
 		case "page": {
 			setIcon(icon, PAGE_ICONS[item.file.extension] ?? "file-text");
 			renderMatches(title.createSpan(), item.file.basename, item.matches);
@@ -222,6 +234,9 @@ export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: 
 			return link(item.file);
 		case "new":
 			return `[[${item.name}]]`;
+		case "here":
+			// Resolved asynchronously by the suggest; never inserted as text.
+			return "";
 	}
 }
 
@@ -251,6 +266,8 @@ export interface MentionSuggestOptions {
 	accept?: (editor: Editor, file: TFile | null) => boolean;
 	/** Always insert `[[wikilinks]]`, regardless of the vault's link format. */
 	wikilink?: boolean;
+	/** Offer "Current location"; resolves to the place note to link, or null (after telling the user why). */
+	currentPlace?: () => Promise<TFile | null>;
 }
 
 /** The `@` menu as an Obsidian EditorSuggest. */
@@ -278,7 +295,7 @@ export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
 	}
 
 	getSuggestions(ctx: EditorSuggestContext): MentionItem[] {
-		return getMentionItems(this.app, ctx.query, ctx.file?.path ?? "");
+		return getMentionItems(this.app, ctx.query, ctx.file?.path ?? "", { here: !!this.opts.currentPlace });
 	}
 
 	renderSuggestion(item: MentionItem, el: HTMLElement): void {
@@ -291,11 +308,38 @@ export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
 	selectSuggestion(item: MentionItem, _evt: MouseEvent | KeyboardEvent): void {
 		const ctx = this.context;
 		if (!ctx) return;
+		if (item.kind === "here") {
+			void this.insertCurrentPlace(ctx);
+			return;
+		}
 		let text = mentionText(this.app, item, ctx.file?.path ?? "", { wikilink: this.opts.wikilink });
 		const after = ctx.editor.getRange(ctx.end, { line: ctx.end.line, ch: ctx.end.ch + 1 });
 		if (!/\s/.test(after)) text += " ";
 		ctx.editor.replaceRange(text, ctx.start, ctx.end);
 		ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + text.length });
+	}
+
+	/**
+	 * Locate, then replace the typed `@query` with a link to the place. The
+	 * query stays in place while locating; if the user edited it meanwhile, the
+	 * link goes at the cursor instead. Nothing is inserted on failure.
+	 */
+	private async insertCurrentPlace(ctx: EditorSuggestContext): Promise<void> {
+		const { editor, start, end } = ctx;
+		const typed = editor.getRange(start, end);
+		const sourcePath = ctx.file?.path ?? "";
+		const file = await this.opts.currentPlace?.();
+		if (!file) return;
+		const item: PlaceItem = { kind: "place", group: "Places", file, name: file.basename, matches: null, score: 0 };
+		let text = mentionText(this.app, item, sourcePath, { wikilink: this.opts.wikilink });
+		const stillThere = end.line < editor.lineCount() && editor.getRange(start, end) === typed;
+		const from = stillThere ? start : editor.getCursor();
+		const to = stillThere ? end : from;
+		const after = editor.getRange(to, { line: to.line, ch: to.ch + 1 });
+		if (!/\s/.test(after)) text += " ";
+		editor.replaceRange(text, from, to);
+		editor.setCursor({ line: from.line, ch: from.ch + text.length });
+		editor.focus();
 	}
 }
 

@@ -202,3 +202,14 @@
   width: 0.95em;
   height: 0.95em;
 }
+
+/* New place prompt */
+.mention-place-desc {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	margin-top: 0;
+}
+.mention-place-warning {
+	color: var(--text-warning);
+	font-size: var(--font-ui-small);
+}
