@@ -5,7 +5,7 @@ Notion-style `@` mentions for [Obsidian](https://obsidian.md): type `@` to link 
 ## Features
 
 - **`@` menu** in any editor. Type `@` followed by a query and pick from four groups:
-  - **Date**: natural language like `@today`, `@tomorrow`, `@next tuesday`, `@in 2 weeks`, `@mar 3`, `@2026-03-03`, with an optional time (`@friday 3pm`). Inserts a link to the matching daily note, using your Daily notes format and folder.
+  - **Date**: natural language like `@today`, `@tomorrow`, `@next tuesday`, `@in 2 weeks`, `@mar 3`, `@2026-03-03`, with an optional time (`@friday 3pm`). `@now` inserts today's daily-note link plus the current time (e.g. `[[2026-03-03]] 3:05pm`), captured when you pick it. Inserts a link to the matching daily note, using your Daily notes format and folder.
   - **People**: notes that are people (see below), matched by name or alias.
   - **Places**: notes that are places (see below), matched by name or alias, with their address underneath, plus **Current location** (`@here`, `@location`, `@current`).
   - **Link to page**: fuzzy search over notes, canvases and bases, or create a new page.

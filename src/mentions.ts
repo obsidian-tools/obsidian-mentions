@@ -17,6 +17,7 @@ import {
 	setIcon,
 	type TFile,
 } from "obsidian";
+import { formatClockTime } from "./now";
 import { type DateMatch, moment, parseDateQuery } from "./dates";
 import { matchesHereQuery } from "./geo";
 import { describePlace, inFolderOrTagged, isPlaceNote, parseLocation } from "./places";
@@ -214,7 +215,7 @@ export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement):
  * The text to insert for `item`. By default links follow the vault's link
  * settings; `wikilink: true` always produces `[[...]]`.
  */
-export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: { wikilink?: boolean } = {}): string {
+export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: { wikilink?: boolean; clock?: () => Date } = {}): string {
 	const link = (file: TFile, alias?: string) =>
 		opts.wikilink
 			? `[[${app.metadataCache.fileToLinktext(file, sourcePath, true)}${alias ? `|${alias}` : ""}]]`
@@ -222,10 +223,17 @@ export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: 
 	switch (item.kind) {
 		case "date": {
 			const { format, folder } = dailyNoteOptions(app);
-			const name = item.match.date.format(format);
+			let { date, time } = item.match;
+			if (item.match.now) {
+				// Captured at pick time, not when the menu opened.
+				const d = (opts.clock ?? (() => new Date()))();
+				date = moment(d);
+				time = formatClockTime(d);
+			}
+			const name = date.format(format);
 			const file = app.vault.getFileByPath(normalizePath(folder ? `${folder}/${name}.md` : `${name}.md`));
 			const text = file ? link(file) : `[[${name}]]`;
-			return item.match.time ? `${text} ${item.match.time}` : text;
+			return time ? `${text} ${time}` : text;
 		}
 		case "person":
 		case "place":

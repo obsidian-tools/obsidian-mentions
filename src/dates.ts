@@ -1,6 +1,7 @@
 import { moment as obsidianMoment } from "obsidian";
 import type MomentStatic from "moment";
 import type { Moment } from "moment";
+import { isNowQuery } from "./now";
 
 // SAFETY: Obsidian re-exports the real callable moment function at runtime;
 // its d.ts types `moment` as a namespace import, which loses its call signature.
@@ -12,6 +13,8 @@ export interface DateMatch {
 	date: Moment;
 	/** Time-of-day text appended after the link, e.g. "3pm". */
 	time?: string;
+	/** `@now`: date and time are taken from the clock when the item is picked. */
+	now?: boolean;
 }
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -80,7 +83,6 @@ export function parseDateQuery(raw: string, now: Moment = moment()): DateMatch[]
 	const out: Array<{ label: string; date: Moment }> = [];
 
 	if (q === "" && time) out.push({ label: "Today", date: today.clone() });
-	if (q === "now") out.push({ label: "Today", date: today.clone() });
 
 	// today / tomorrow / yesterday (prefix match so "tom" works)
 	for (const [word, offset] of KEYWORDS) {
@@ -143,12 +145,13 @@ export function parseDateQuery(raw: string, now: Moment = moment()): DateMatch[]
 	// de-dupe by date, keep first label
 	const seen = new Set<string>();
 	const timeText = time ? formatTime(time) : undefined;
-	return out
+	const nowMatch: DateMatch[] = !time && isNowQuery(q) ? [{ label: "Now", date: today.clone(), now: true }] : [];
+	return nowMatch.concat(out
 		.filter((d) => {
 			const k = d.date.format("YYYY-MM-DD");
 			if (seen.has(k)) return false;
 			seen.add(k);
 			return true;
 		})
-		.map((d) => ({ label: timeText ? `${d.label} ${timeText}` : d.label, date: d.date, time: timeText }));
+		.map((d) => ({ label: timeText ? `${d.label} ${timeText}` : d.label, date: d.date, time: timeText })));
 }
