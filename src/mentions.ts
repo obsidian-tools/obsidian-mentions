@@ -279,8 +279,6 @@ export interface MentionSuggestOptions {
 	wikilink?: boolean;
 	/** Home IANA zone; times picked in another offset get a zone suffix. */
 	homeTimeZone?: () => string;
-	/** Home IANA zone; times picked in another offset get a zone suffix. */
-	homeTimeZone?: () => string;
 	/** Offer "Current location"; resolves to the place note to link, or null (after telling the user why). */
 	currentPlace?: () => Promise<TFile | null>;
 }
