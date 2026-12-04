@@ -17,7 +17,7 @@ import {
 	setIcon,
 	type TFile,
 } from "obsidian";
-import { formatClockTime } from "./now";
+import { formatClockTime, zoneSuffix } from "./now";
 import { type DateMatch, moment, parseDateQuery } from "./dates";
 import { matchesHereQuery } from "./geo";
 import { describePlace, inFolderOrTagged, isPlaceNote, parseLocation } from "./places";
@@ -215,7 +215,7 @@ export function renderMentionItem(app: App, item: MentionItem, el: HTMLElement):
  * The text to insert for `item`. By default links follow the vault's link
  * settings; `wikilink: true` always produces `[[...]]`.
  */
-export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: { wikilink?: boolean; clock?: () => Date } = {}): string {
+export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: { wikilink?: boolean; clock?: () => Date; homeTimeZone?: string; deviceTimeZone?: string } = {}): string {
 	const link = (file: TFile, alias?: string) =>
 		opts.wikilink
 			? `[[${app.metadataCache.fileToLinktext(file, sourcePath, true)}${alias ? `|${alias}` : ""}]]`
@@ -224,16 +224,19 @@ export function mentionText(app: App, item: MentionItem, sourcePath = "", opts: 
 		case "date": {
 			const { format, folder } = dailyNoteOptions(app);
 			let { date, time } = item.match;
+			const d = (opts.clock ?? (() => new Date()))();
 			if (item.match.now) {
 				// Captured at pick time, not when the menu opened.
-				const d = (opts.clock ?? (() => new Date()))();
 				date = moment(d);
 				time = formatClockTime(d);
 			}
 			const name = date.format(format);
 			const file = app.vault.getFileByPath(normalizePath(folder ? `${folder}/${name}.md` : `${name}.md`));
 			const text = file ? link(file) : `[[${name}]]`;
-			return time ? `${text} ${time}` : text;
+			if (!time) return text;
+			// Away from home, say which zone the time is in.
+			const zone = opts.homeTimeZone ? zoneSuffix(d, opts.homeTimeZone, opts.deviceTimeZone) : "";
+			return `${text} ${time}${zone}`;
 		}
 		case "person":
 		case "place":
@@ -274,6 +277,10 @@ export interface MentionSuggestOptions {
 	accept?: (editor: Editor, file: TFile | null) => boolean;
 	/** Always insert `[[wikilinks]]`, regardless of the vault's link format. */
 	wikilink?: boolean;
+	/** Home IANA zone; times picked in another offset get a zone suffix. */
+	homeTimeZone?: () => string;
+	/** Home IANA zone; times picked in another offset get a zone suffix. */
+	homeTimeZone?: () => string;
 	/** Offer "Current location"; resolves to the place note to link, or null (after telling the user why). */
 	currentPlace?: () => Promise<TFile | null>;
 }
@@ -320,7 +327,7 @@ export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
 			void this.insertCurrentPlace(ctx);
 			return;
 		}
-		let text = mentionText(this.app, item, ctx.file?.path ?? "", { wikilink: this.opts.wikilink });
+		let text = mentionText(this.app, item, ctx.file?.path ?? "", { wikilink: this.opts.wikilink, homeTimeZone: this.opts.homeTimeZone?.() });
 		const after = ctx.editor.getRange(ctx.end, { line: ctx.end.line, ch: ctx.end.ch + 1 });
 		if (!/\s/.test(after)) text += " ";
 		ctx.editor.replaceRange(text, ctx.start, ctx.end);
@@ -339,7 +346,7 @@ export class MentionEditorSuggest extends EditorSuggest<MentionItem> {
 		const file = await this.opts.currentPlace?.();
 		if (!file) return;
 		const item: PlaceItem = { kind: "place", group: "Places", file, name: file.basename, matches: null, score: 0 };
-		let text = mentionText(this.app, item, sourcePath, { wikilink: this.opts.wikilink });
+		let text = mentionText(this.app, item, sourcePath, { wikilink: this.opts.wikilink, homeTimeZone: this.opts.homeTimeZone?.() });
 		const stillThere = end.line < editor.lineCount() && editor.getRange(start, end) === typed;
 		const from = stillThere ? start : editor.getCursor();
 		const to = stillThere ? end : from;

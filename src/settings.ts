@@ -1,6 +1,7 @@
 import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type MentionsPlugin from "./main";
 import { formatDistance } from "./geo";
+import { allTimeZones, DEFAULT_HOME_TIMEZONE } from "./now";
 import { DEFAULT_LOCATION_SETTINGS, LocationError, gpsFix, permissionHint } from "./location";
 
 export class MentionsSettingTab extends PluginSettingTab {
@@ -15,6 +16,19 @@ export class MentionsSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		const s = this.plugin.settings;
 		containerEl.empty();
+		new Setting(containerEl).setName("Time").setHeading();
+		new Setting(containerEl)
+			.setName("Home timezone")
+			.setDesc("@now (and times like @friday 3pm) get a zone suffix, e.g. 3:05pm PST, when your device is in a different UTC offset.")
+			.addDropdown((d) => {
+				const zones = allTimeZones();
+				if (!zones.includes(s.homeTimeZone)) zones.push(s.homeTimeZone);
+				for (const z of zones) d.addOption(z, z);
+				d.setValue(s.homeTimeZone || DEFAULT_HOME_TIMEZONE).onChange(async (v) => {
+					s.homeTimeZone = v;
+					await this.plugin.saveSettings();
+				});
+			});
 		new Setting(containerEl).setName("Current location").setHeading();
 
 		const test = new Setting(containerEl)

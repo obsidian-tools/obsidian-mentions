@@ -3,16 +3,17 @@ import { debounce, MarkdownView, Plugin } from "obsidian";
 import { decorateRenderedLinks } from "./links";
 import { linkDecorations, refreshLinkDecorations } from "./livePreview";
 import { DEFAULT_LOCATION_SETTINGS, type LocationSettings, resolveCurrentPlace } from "./location";
+import { DEFAULT_HOME_TIMEZONE, type TimeSettings } from "./now";
 import { isPerson, isPlace, MentionEditorSuggest } from "./mentions";
 import { MentionsSettingTab } from "./settings";
 
 export default class MentionsPlugin extends Plugin {
-	settings: LocationSettings = { ...DEFAULT_LOCATION_SETTINGS };
+	settings: LocationSettings & TimeSettings = { ...DEFAULT_LOCATION_SETTINGS, homeTimeZone: DEFAULT_HOME_TIMEZONE };
 
 	async onload() {
-		this.settings = { ...DEFAULT_LOCATION_SETTINGS, ...((await this.loadData()) as Partial<LocationSettings> | null) };
+		this.settings = { ...this.settings, ...((await this.loadData()) as Partial<LocationSettings & TimeSettings> | null) };
 		this.addSettingTab(new MentionsSettingTab(this.app, this));
-		this.registerEditorSuggest(new MentionEditorSuggest(this.app, { currentPlace: () => resolveCurrentPlace(this.app, this.settings) }));
+		this.registerEditorSuggest(new MentionEditorSuggest(this.app, { homeTimeZone: () => this.settings.homeTimeZone, currentPlace: () => resolveCurrentPlace(this.app, this.settings) }));
 
 		// Person, place and date links get their own presentation, in Live Preview and reading view.
 		this.registerEditorExtension(linkDecorations(this.app));
